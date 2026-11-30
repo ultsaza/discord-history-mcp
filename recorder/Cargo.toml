@@ -1,0 +1,32 @@
+[package]
+name = "discord-history-recorder"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT"
+description = "Voice recording sidecar for discord-history-mcp, controlled over stdin/stdout"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Driver-only Songbird: the Python gateway owns the Discord session, this process
+# owns the voice WebSocket/UDP connection, including DAVE end-to-end encryption.
+# `gateway` adds no Discord library; songbird 0.6.1's `receive` needs its dashmap.
+[dependencies.songbird]
+version = "0.6.1"
+default-features = false
+features = ["driver", "gateway", "receive", "rustls", "tungstenite"]
+
+[dependencies.tokio]
+version = "1"
+features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"]
+
+[dev-dependencies]
+hound = "3.5"
+tempfile = "3"

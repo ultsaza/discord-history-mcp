@@ -11,6 +11,8 @@ services:
     volumes:
       - ./config.docker.json:/config/config.json:ro
       - state:/state
+      # Used only when the config enables "recording"; holds WAV files and manifests.
+      - recordings:/recordings
       - bot-secret:/run/discord-secrets:ro
     read_only: true
     cap_drop: [ALL]
@@ -47,4 +49,5 @@ services:
 
 volumes:
   state:
+  recordings:
   bot-secret:

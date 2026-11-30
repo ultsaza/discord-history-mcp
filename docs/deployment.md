@@ -1,6 +1,6 @@
 # Deployment
 
-Use a **dedicated Discord application**, a protected state directory, and a dedicated service account or isolated container. Keep the public origin stable: changing it invalidates resource-bound tokens and requires new client connections. Configure only exact callback URIs that you have verified with the client vendor; wildcards and inferred client names are not accepted.
+Use a **dedicated Discord application**, a protected state directory, and a dedicated service account or isolated container. Keep the public origin stable: changing it invalidates resource-bound tokens and requires new client connections. Configure only exact callback URIs that you have verified with the client vendor; wildcards and inferred client names are not accepted. The one exception follows RFC 8252: a loopback entry written without a port (`http://127.0.0.1/callback`) accepts any port with the same scheme, host, path and query, for native clients that bind an ephemeral port.
 
 ## Native service
 
@@ -37,6 +37,31 @@ docker compose logs --tail=50 mcp
 The setup command receives the token on stdin; do not put it in shell arguments, Dockerfile, Git, or environment examples. Protect the Docker daemon and volumes. A container reduces host file exposure; it does not guarantee containment against a kernel or container-runtime exploit. Use a dedicated host/VM for stronger separation.
 
 Rotate the bot credential in the Developer Portal, update `secrets/bot-token`, run the setup command again, and recreate the service with `docker compose up -d --force-recreate mcp`. OAuth grants remain in the state volume. Remove that volume only if you intend to revoke all connections. Do not use `docker compose down --volumes` for routine maintenance.
+
+## Voice recording
+
+Recording is opt-in. Before enabling it, agree on a recording policy with the server and decide who may use `/record` (Server Settings → Integrations can restrict it to roles or channels).
+
+1. Grant the bot **Connect** in the voice channels it may record (re-run `invite-url` after enabling recording; it prints permissions `1115136`). Do not server-deafen it.
+2. Native service: install Rust 1.90+, a C toolchain and libopus (`build-essential cmake pkg-config libopus-dev` on Ubuntu, `brew install opus` on macOS) and build the sidecar. The image already contains it at `/app/bin/discord-history-recorder`.
+
+   ```sh
+   cargo build --release --locked --manifest-path recorder/Cargo.toml
+   ```
+
+3. Add the block to the configuration and restart. Relative paths resolve against the configuration file. In Compose, the `recordings` volume is mounted at `/recordings`.
+
+   ```json
+   "recording": {
+     "recorder_executable": "/app/bin/discord-history-recorder",
+     "directory": "/recordings",
+     "idle_stop_seconds": 300
+   }
+   ```
+
+4. Run `check`: it also runs the recorder's `--version` and creates the recordings directory. `serve` refuses to start with a missing or incompatible recorder.
+
+Voice traffic is outbound UDP/WebSocket from the host to Discord, so the HTTPS proxy and Funnel need no change; a firewall must allow outbound UDP. Copy recordings out of the volume with `docker compose cp mcp:/recordings ./recordings-backup` or a backup tool, and watch free disk space. Restarting the service ends any recording in progress after saving it; start again with `/record start`.
 
 ## Tailscale Funnel
 

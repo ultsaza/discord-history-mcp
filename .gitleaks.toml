@@ -1,0 +1,9 @@
+# Default gitleaks rules, plus one exemption: Cargo lockfiles contain only crate
+# names, versions and checksums. The generic-api-key rule flags crate names such
+# as "libcrux-secrets" (a dependency of Songbird's DAVE encryption).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Cargo lockfiles hold no credentials"
+paths = ['''(^|/)Cargo\.lock$''']

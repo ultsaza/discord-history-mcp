@@ -12,6 +12,7 @@ from test_oauth import running as running
 
 from discord_history_mcp.cli import check
 from discord_history_mcp.config import Config
+from discord_history_mcp.discord import AccessDenied
 from discord_history_mcp.gateway import Gateway, clean_label
 from discord_history_mcp.server import create_app
 
@@ -126,6 +127,27 @@ async def test_gateway_lifecycle_health_and_cleanup(monkeypatch, tmp_path):
     assert app.state.gateway_task.done()
 
 
+async def test_administrator_bot_runs_only_with_the_explicit_opt_in():
+    world = World()
+    world.members["9"]["roles"] = ["12"]
+    client = world.discord()
+    client.allow_admin = True
+    try:
+        assert await client.check_bot("1") is True
+        # Members' own permissions still decide: only alice's role may view "101".
+        result = await client.get_messages(principal(), "101")
+        assert result["messages"]
+        with pytest.raises(AccessDenied):
+            await client.get_messages(principal("3"), "101")
+    finally:
+        await client.client.aclose()
+    plain = World().discord()
+    try:
+        assert await plain.check_bot("1") is False
+    finally:
+        await plain.client.aclose()
+
+
 def test_client_labels_cannot_add_mentions_or_markdown_blocks():
     assert clean_label("evil\n```@everyone<>\x00") == "evil'''＠everyone‹›"
 
@@ -134,7 +156,9 @@ async def test_installation_url_identity_check_does_not_require_guild_membership
     monkeypatch, tmp_path
 ):
     world = World()
-    monkeypatch.setattr("discord_history_mcp.discord.Discord", lambda _token: world.discord())
+    monkeypatch.setattr(
+        "discord_history_mcp.discord.Discord", lambda _token, **_options: world.discord()
+    )
     token_file = tmp_path / "secret"
     token_file.write_text("synthetic-token")
     config = Config(

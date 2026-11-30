@@ -10,6 +10,7 @@ from discord import app_commands
 
 from .config import Config
 from .keys import Store
+from .recording import Recordings
 
 
 def clean_label(value: str) -> str:
@@ -65,10 +66,16 @@ class Gateway(discord.Client):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.message_content = True
+        # Voice states locate the member's channel and carry the bot's voice credentials.
+        intents.voice_states = config.recording is not None
+        # discord.py's own voice client is never used (the recorder sidecar connects),
+        # so its "PyNaCl/davey is not installed" warnings would only mislead.
+        discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.config, self.store = config, store
         self.connected = asyncio.Event()
         self.tree = app_commands.CommandTree(self)
+        self.recordings = Recordings(self, config.recording) if config.recording else None
 
         @app_commands.command(
             name="mcp", description="Connect your Discord history to an MCP client"
@@ -87,12 +94,48 @@ class Gateway(discord.Client):
         for guild in sorted(config.allowed_guilds):
             self.tree.add_command(command, guild=discord.Object(id=int(guild)))
 
+        if self.recordings:
+            record = app_commands.Group(
+                name="record", description="Record a voice channel in this server", guild_only=True
+            )
+
+            @record.command(name="start", description="Record the voice channel you are in")
+            async def record_start(interaction: discord.Interaction):
+                await self.record(interaction, "start")
+
+            @record.command(name="stop", description="Stop and save this server's recording")
+            async def record_stop(interaction: discord.Interaction):
+                await self.record(interaction, "stop")
+
+            @record.command(name="status", description="Show whether this server is being recorded")
+            async def record_status(interaction: discord.Interaction):
+                await self.record(interaction, "status")
+
+            for guild in sorted(config.allowed_guilds):
+                self.tree.add_command(record, guild=discord.Object(id=int(guild)))
+
     async def setup_hook(self):
         for guild in sorted(self.config.allowed_guilds):
             await self.tree.sync(guild=discord.Object(id=int(guild)))
 
     async def on_ready(self):
         self.connected.set()
+
+    async def record(self, interaction: discord.Interaction, action: str):
+        if str(interaction.guild_id) not in self.config.allowed_guilds:
+            await interaction.response.send_message("This server is not enabled.", ephemeral=True)
+            return
+        await getattr(self.recordings, action)(interaction)
+
+    async def on_voice_state_update(self, member: discord.Member, _before, _after):
+        if self.recordings:
+            self.recordings.observe(member.guild)
+
+    async def close(self):
+        # Finalise recordings and leave voice while the Gateway can still send that.
+        if self.recordings:
+            await self.recordings.close()
+        await super().close()
 
     async def handle(self, interaction: discord.Interaction, code=None, action="connect"):
         await interaction.response.defer(ephemeral=True, thinking=True)

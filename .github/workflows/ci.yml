@@ -32,6 +32,24 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run pytest -q
       - run: uv build
+  recorder:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: recorder
+    env:
+      # Build the vendored libopus statically, as the container image does.
+      LIBOPUS_BUNDLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The container build checks MSRV 1.90; lint and test with the developers' toolchain.
+      - run: rustup toolchain install 1.99 --profile minimal --component clippy,rustfmt
+      - run: rustup default 1.99
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
@@ -53,4 +71,5 @@ jobs:
           persist-credentials: false
       - run: docker build -t discord-history-mcp:ci .
       - run: docker run --rm discord-history-mcp:ci --help
+      - run: docker run --rm --entrypoint /app/bin/discord-history-recorder discord-history-mcp:ci --version
       - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir /repo --redact --no-banner

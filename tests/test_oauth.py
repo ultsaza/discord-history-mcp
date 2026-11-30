@@ -272,3 +272,58 @@ async def test_oversized_registration_is_rejected(running):
         "/register", content=b"x" * (128 * 1024 + 1), headers={"Content-Type": "application/json"}
     )
     assert response.status_code == 413
+
+
+def test_portless_loopback_entries_accept_any_port_per_rfc_8252():
+    from discord_history_mcp.config import redirect_allowed
+
+    allowed = frozenset(
+        {"http://127.0.0.1/callback", "http://[::1]/cb", "http://localhost:8080/fixed"}
+    )
+    assert redirect_allowed("http://127.0.0.1:45919/callback", allowed)
+    assert redirect_allowed("http://127.0.0.1/callback", allowed)
+    assert redirect_allowed("http://[::1]:5000/cb", allowed)
+    assert redirect_allowed("http://localhost:8080/fixed", allowed)
+    for uri in [
+        "http://localhost:45919/callback",  # different host
+        "http://127.0.0.1:45919/other",  # different path
+        "http://127.0.0.1:45919/callback?x=1",  # different query
+        "http://127.0.0.1:45919/callback#f",
+        "http://user@127.0.0.1:45919/callback",
+        "https://127.0.0.1:45919/callback",  # scheme must match
+        "http://localhost:8081/fixed",  # an explicit port stays exact
+        "http://127.0.0.1:99999/callback",  # invalid port
+        "http://127.0.0.1.evil.test:80/callback",
+    ]:
+        assert not redirect_allowed(uri, allowed), uri
+
+
+async def test_native_clients_on_ephemeral_loopback_ports_complete_oauth(tmp_path):
+    world = World()
+    config = Config(
+        "https://mcp.test",
+        {"1"},
+        tmp_path,
+        tmp_path / "unused",
+        frozenset({"http://127.0.0.1/callback"}),
+    )
+    app = create_app(config, discord=world.discord())
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="https://mcp.test"
+        ) as client:
+            redirect = "http://127.0.0.1:45919/callback"
+            registration, verifier, response = await begin(client, redirect=redirect)
+            assert response.status_code in {302, 303, 307}, response.text
+            assert (await app.state.provider.get_client(registration["client_id"])) is not None
+            refused = await client.post(
+                "/register",
+                json={
+                    "client_name": "Elsewhere",
+                    "redirect_uris": ["http://127.0.0.1:45919/elsewhere"],
+                    "grant_types": ["authorization_code"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                },
+            )
+            assert refused.status_code == 400
