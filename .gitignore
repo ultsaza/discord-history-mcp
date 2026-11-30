@@ -16,3 +16,5 @@ secrets/
 state/
 *.sqlite3*
 artifacts/
+recorder/target/
+recordings/

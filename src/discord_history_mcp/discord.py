@@ -23,15 +23,18 @@ class AccessDenied(Exception):
         super().__init__("You do not have permission to read this server or channel history.")
 
 
-def reject_admin_bot(guild: dict, bot: dict) -> None:
+def reject_admin_bot(guild: dict, bot: dict, *, allow: bool = False) -> bool:
+    """Return whether the bot is an administrator; raise unless the operator allowed it."""
     roles = {role["id"]: int(role["permissions"]) for role in guild["roles"]}
     if guild["id"] not in roles or any(role not in roles for role in bot["roles"]):
         raise AccessDenied()
     assigned = roles[guild["id"]]
     for role in bot["roles"]:
         assigned |= roles[role]
-    if assigned & ADMIN or bot["user"]["id"] == guild["owner_id"]:
+    administrator = bool(assigned & ADMIN) or bot["user"]["id"] == guild["owner_id"]
+    if administrator and not allow:
         raise ValueError("Remove the bot's Administrator permission before using this service")
+    return administrator
 
 
 def permissions(guild: dict, member: dict, channel: dict) -> int:
@@ -79,7 +82,12 @@ def permissions(guild: dict, member: dict, channel: dict) -> int:
 
 
 class Discord:
-    def __init__(self, token: str, *, client: httpx.AsyncClient | None = None):
+    def __init__(
+        self, token: str, *, client: httpx.AsyncClient | None = None, allow_admin: bool = False
+    ):
+        # allow_admin is an explicit operator opt-in (allow_administrator_bot); members'
+        # own permissions are still intersected on every read.
+        self.allow_admin = allow_admin
         self.client = client or httpx.AsyncClient(
             base_url="https://discord.com/api/v10",
             headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordHistoryMCP/0.1"},
@@ -96,7 +104,7 @@ class Discord:
             self.get(f"/guilds/{guild_id}"),
             self.get(f"/guilds/{guild_id}/members/{self._bot_id}"),
         )
-        reject_admin_bot(guild, bot)
+        return reject_admin_bot(guild, bot, allow=self.allow_admin)
 
     async def get(self, path: str, params=None) -> Any:
         for attempt in range(3):
@@ -127,7 +135,7 @@ class Discord:
             raise AccessDenied()
         if member.get("pending"):
             raise AccessDenied()
-        reject_admin_bot(guild, bot)
+        reject_admin_bot(guild, bot, allow=self.allow_admin)
         return guild, member, bot
 
     async def readable(self, channel: dict, snapshot, *, parent: dict | None = None) -> None:

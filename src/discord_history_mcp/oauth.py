@@ -15,7 +15,7 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyHttpUrl
 
-from .config import validate_redirect
+from .config import redirect_allowed, validate_redirect
 from .keys import Store
 
 SCOPE = "discord.history.read"
@@ -56,7 +56,10 @@ class Provider:
         if not row:
             return None
         client = OAuthClientInformationFull.model_validate_json(row[0])
-        if not all(str(uri) in self.allowed_redirect_uris for uri in client.redirect_uris or []):
+        if not all(
+            redirect_allowed(str(uri), self.allowed_redirect_uris)
+            for uri in client.redirect_uris or []
+        ):
             return None
         return client
 
@@ -66,7 +69,7 @@ class Provider:
                 validate_redirect(str(uri))
             except ValueError as error:
                 raise RegistrationError("invalid_redirect_uri", str(error)) from None
-            if str(uri) not in self.allowed_redirect_uris:
+            if not redirect_allowed(str(uri), self.allowed_redirect_uris):
                 raise RegistrationError("invalid_redirect_uri", "Callback is not allowlisted")
         if client_info.token_endpoint_auth_method not in {
             None,
@@ -97,7 +100,7 @@ class Provider:
             )
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams):
-        if str(params.redirect_uri) not in self.allowed_redirect_uris:
+        if not redirect_allowed(str(params.redirect_uri), self.allowed_redirect_uris):
             raise AuthorizeError("invalid_request", "Callback is not allowlisted")
         if params.resource not in {None, self.resource}:
             raise AuthorizeError("invalid_request", "Incorrect resource")

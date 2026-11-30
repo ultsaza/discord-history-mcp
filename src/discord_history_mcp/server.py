@@ -19,6 +19,7 @@ from .gateway import Gateway
 from .keys import Principal, Store
 from .limits import SlidingLimits
 from .oauth import SCOPE, SCOPES, Provider
+from .recording import verify_recorder
 from .ui import approval_page
 
 logger = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ def create_app(config: Config, *, discord: Discord | None = None, enable_gateway
     store = Store(config.database)
     provider = Provider(store, config.base_url, config.allowed_guilds, config.allowed_redirect_uris)
     token = config.token_file.read_text().strip() if enable_gateway or discord is None else None
-    discord = discord or Discord(token)
+    discord = discord or Discord(token, allow_admin=config.allow_administrator_bot)
     member_limits = SlidingLimits()
     registration = ClientRegistrationOptions(
         enabled=True, valid_scopes=SCOPES, default_scopes=SCOPES
@@ -292,7 +293,14 @@ def create_app(config: Config, *, discord: Discord | None = None, enable_gateway
         try:
             if enable_gateway:
                 for guild in sorted(config.allowed_guilds):
-                    await discord.check_bot(guild)
+                    if await discord.check_bot(guild):
+                        logger.warning(
+                            "The bot has Administrator in guild %s (allow_administrator_bot). "
+                            "It can read every channel; each member's own permissions still apply.",
+                            guild,
+                        )
+                if config.recording:
+                    await verify_recorder(config.recording)
                 gateway = Gateway(config, store)
                 app.state.gateway = gateway
                 bot_task = asyncio.create_task(gateway.start(token), name="discord-gateway")

@@ -9,21 +9,41 @@ from pathlib import Path
 from .config import Config
 from .keys import Store, snowflake
 
+# View Channels + Read Message History; recording adds Connect.
+HISTORY_PERMISSIONS = (1 << 10) | (1 << 16)
+CONNECT = 1 << 20
+
 
 async def check(config: Config, *, check_guilds=True):
     from .discord import Discord
 
-    client = Discord(config.token_file.read_text().strip())
+    client = Discord(
+        config.token_file.read_text().strip(), allow_admin=config.allow_administrator_bot
+    )
     try:
         identity = await client.get("/users/@me")
         guilds = sorted(config.allowed_guilds) if check_guilds else []
-        for guild in guilds:
-            await client.check_bot(guild)
+        administrator = [guild for guild in guilds if await client.check_bot(guild)]
+        result = {"bot_id": identity["id"], "guilds_checked": len(guilds)}
+        if administrator:
+            result["administrator_allowed_in"] = administrator
         if check_guilds:
             Store(config.database).prune()
-        return {"bot_id": identity["id"], "guilds_checked": len(guilds)}
+            if config.recording:
+                from .recording import verify_recorder
+
+                result["recording"] = await verify_recorder(config.recording)
+        return result
     finally:
         await client.client.aclose()
+
+
+def invite_url(config: Config, bot_id: str) -> str:
+    permissions = HISTORY_PERMISSIONS | (CONNECT if config.recording else 0)
+    return (
+        f"https://discord.com/oauth2/authorize?client_id={bot_id}"
+        f"&permissions={permissions}&scope=bot%20applications.commands"
+    )
 
 
 def main():
@@ -65,11 +85,7 @@ def main():
             if args.action == "check":
                 print(json.dumps(result))
             else:
-                print(
-                    "https://discord.com/oauth2/authorize?client_id="
-                    + result["bot_id"]
-                    + "&permissions=66560&scope=bot%20applications.commands"
-                )
+                print(invite_url(config, result["bot_id"]))
         else:
             user, guild = snowflake(args.user), snowflake(args.guild)
             if guild not in config.allowed_guilds:
